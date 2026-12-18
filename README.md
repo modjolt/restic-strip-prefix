@@ -9,6 +9,14 @@
 
 Back up a filesystem snapshot (LVM, ZFS, btrfs) mounted at `/mnt/backup-snapshot` and store it as if it were the live system: `restic backup --strip-prefix /mnt/backup-snapshot /mnt/backup-snapshot` keeps `/home/amy/notes.txt` as `/home/amy/notes.txt`, not `/mnt/backup-snapshot/home/amy/notes.txt`. The snapshot's path is recorded as `/`, so the next backup finds its parent even when the snapshot is mounted somewhere else, and only reads what changed. For [restic](https://github.com/restic/restic) 0.20.0.
 
+**Get it.** One `restic` binary, next to yours or in place of it; your repositories stay readable by stock restic. On Linux x64:
+
+```bash
+curl -fsSL https://github.com/modjolt/restic-strip-prefix/releases/download/v1/restic_strip-prefix_linux_amd64.tar.gz | tar xz && ./restic/restic version
+```
+
+[All downloads](https://github.com/modjolt/restic-strip-prefix/releases/latest): Linux x64, ARM64 and ARMv7, macOS Apple silicon and Intel.
+
 **Asked for in** [restic #2092](https://github.com/restic/restic/issues/2092).
 
 ## Install
