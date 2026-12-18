@@ -17,7 +17,7 @@ curl -fsSL https://github.com/modjolt/restic-strip-prefix/releases/download/v1/r
 
 [All downloads](https://github.com/modjolt/restic-strip-prefix/releases/latest): Linux x64, ARM64 and ARMv7, macOS Apple silicon and Intel.
 
-**Asked for in** [restic #2092](https://github.com/restic/restic/issues/2092).
+**Asked for in** [restic #2092](https://github.com/restic/restic/issues/2092) ([our answer](https://github.com/restic/restic/issues/2092#issuecomment-7838915342)).
 
 ## Install
 
