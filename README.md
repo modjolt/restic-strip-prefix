@@ -61,7 +61,7 @@ Limits: not on Windows, and not together with `--stdin`. A real filesystem snaps
 | macOS | Native. | 2026-12-18, on a Mac. Code: restic v0.20.0, mod tree `a1fd43f006b3f54abeef72a87a8644946eba9b45`. Evidence: `strip-prefix/images/strip-prefix.png` in that tree. Checks: `strip-prefix` and `stock-unchanged`. |
 | Linux | The app can run on Linux. | Not recorded. |
 
-Needs Go 1.26 or newer. The checks need Python 3.8 or newer.
+Needs Go 1.26 or newer. The checks need Python 3.8 or newer. The download at the top needs neither Go nor ModJolt.
 
 ## Licence
 
