@@ -1,0 +1,87 @@
+# Builds the downloads from restic's source and the patch in this repository, runs restic's own tests for the
+# changed code and the mod's checks, tries each download on its own system, and only then makes the release.
+# Started by a tag, or by hand to build and try without a release.
+name: release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RESTIC_SHA: 9c88ff768f10c192dc6a87619a65a16374080e33 # v0.20.0
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: mod, persist-credentials: false }
+      - name: Get restic's source, v0.20.0, by commit
+        run: |
+          git init -q app
+          git -C app fetch -q --depth 1 https://github.com/restic/restic.git "$RESTIC_SHA"
+          git -C app checkout -q FETCH_HEAD
+          test "$(git -C app rev-parse HEAD)" = "$RESTIC_SHA"
+      - run: git -C app apply "$PWD/mod/strip-prefix/patch.diff"
+      - name: Mark the version
+        run: |
+          sed -i 's/^const Version = "0.20.0"$/const Version = "0.20.0-modjolt.1"/' app/internal/global/global.go
+          grep -q '"0.20.0-modjolt.1"' app/internal/global/global.go
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: app/go.mod, cache: false }
+      - name: restic's own tests where the mod changes code
+        working-directory: app
+        run: |
+          go test ./internal/archiver/... ./internal/data/...
+          go test ./cmd/restic -run 'Backup|Snapshot|Restore|Ls|Find|Diff'
+      - name: Build
+        working-directory: app
+        run: |
+          mkdir ../dist
+          for t in linux/amd64 linux/arm64 linux/arm/7 darwin/arm64 darwin/amd64; do
+            IFS=/ read -r os arch arm <<< "$t"
+            name=restic_strip-prefix_${os}_${arch}${arm:+v$arm}
+            rm -rf out && mkdir -p out/restic
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch GOARM=$arm go build -trimpath -tags disable_grpc_modules -o out/restic/restic \
+              -ldflags "-s -w" ./cmd/restic
+            cp LICENSE out/restic/
+            tar -C out -czf ../dist/$name.tar.gz restic
+          done
+          cd ../dist && sha256sum * | tee SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: github.ref_type == 'tag'
+        with: { subject-path: 'dist/restic_*' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: dist, path: dist }
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: dist, path: dist }
+      - run: bash build/try.sh dist
+  release:
+    if: github.ref_type == 'tag'
+    needs: try
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: dist, path: dist }
+      - run: gh release create "$TAG" dist/* --verify-tag --title "restic 0.20.0 with backup --strip-prefix" --notes-file build/release-notes.md
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
