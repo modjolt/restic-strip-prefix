@@ -1,0 +1,438 @@
+diff --git a/changelog/unreleased/issue-2092 b/changelog/unreleased/issue-2092
+new file mode 100644
+index 0000000000000000000000000000000000000000..d734176e6b30dcf19d020155b694a101367cb3f1
+--- /dev/null
++++ b/changelog/unreleased/issue-2092
+@@ -0,0 +1,11 @@
++Enhancement: Add `--strip-prefix` option to the `backup` command
++
++Backing up a filesystem snapshot (LVM, ZFS, btrfs) that is mounted somewhere
++like `/mnt/backup-snapshot` stored every file below that mount point, and
++recorded it in the snapshot's paths, so the next backup from a different
++mount point did not find a parent. `restic backup --strip-prefix DIR` now
++stores the files below `DIR` as if `DIR` were `/`, and records the paths
++without it. Every backup target must be inside `DIR`. The option is not
++available on Windows or together with `--stdin`.
++
++https://github.com/restic/restic/issues/2092
+diff --git a/cmd/restic/cmd_backup.go b/cmd/restic/cmd_backup.go
+index 63814fb93c4f3f9ba885e3679f54cd5d354dc217..e55b3f882acab59f5d46e57719fdce1c0d8c4fcd 100644
+--- a/cmd/restic/cmd_backup.go
++++ b/cmd/restic/cmd_backup.go
+@@ -74,6 +74,7 @@ type BackupOptions struct {
+ 	Parent            string
+ 	GroupBy           data.SnapshotGroupByOptions
+ 	Force             bool
++	StripPrefix       string
+ 	ExcludeOtherFS    bool
+ 	ExcludeIfPresent  []string
+ 	ExcludeCaches     bool
+@@ -105,6 +106,7 @@ func (opts *BackupOptions) AddFlags(f *pflag.FlagSet) {
+ 	opts.GroupBy = data.SnapshotGroupByOptions{Host: true, Path: true}
+ 	f.VarP(&opts.GroupBy, "group-by", "g", "`group` snapshots by host, paths and/or tags, separated by comma (disable grouping with '')")
+ 	f.BoolVarP(&opts.Force, "force", "f", false, `force re-reading the source files/directories (overrides the "parent" flag)`)
++	f.StringVar(&opts.StripPrefix, "strip-prefix", "", "store the files below `directory` as if it were / (for example a filesystem snapshot mounted there); every target must be inside it")
+ 
+ 	opts.ExcludePatternOptions.Add(f)
+ 
+@@ -525,6 +527,33 @@ func runBackup(ctx context.Context, opts BackupOptions, gopts global.Options, te
+ 		}
+ 	}
+ 
++	// parentTargets are the paths recorded in the snapshot, used to find the parent
++	parentTargets := targets
++	if opts.StripPrefix != "" {
++		if runtime.GOOS == "windows" {
++			return errors.Fatal("--strip-prefix is not supported on Windows")
++		}
++		if opts.Stdin || opts.StdinCommand {
++			return errors.Fatal("--strip-prefix cannot be used with --stdin or --stdin-from-command")
++		}
++		prefix, err := filepath.Abs(opts.StripPrefix)
++		if err != nil {
++			return errors.Fatalf("--strip-prefix: %v", err)
++		}
++		opts.StripPrefix = prefix
++		parentTargets = make([]string, 0, len(targets))
++		for i, target := range targets {
++			if targets[i], err = filepath.Abs(target); err != nil {
++				return errors.Fatalf("%v: %v", target, err)
++			}
++			p, err := archiver.StripPathPrefix(fs.NewLocal(), prefix, targets[i])
++			if err != nil {
++				return errors.Fatal(err.Error())
++			}
++			parentTargets = append(parentTargets, p)
++		}
++	}
++
+ 	timeStamp := time.Now()
+ 	backupStart := timeStamp
+ 	if opts.TimeStamp != "" {
+@@ -555,7 +584,7 @@ func runBackup(ctx context.Context, opts BackupOptions, gopts global.Options, te
+ 
+ 	var parentSnapshot *data.Snapshot
+ 	if !opts.Stdin {
+-		parentSnapshot, err = findParentSnapshot(ctx, repo, opts, targets, timeStamp)
++		parentSnapshot, err = findParentSnapshot(ctx, repo, opts, parentTargets, timeStamp)
+ 		if err != nil {
+ 			return err
+ 		}
+@@ -689,6 +718,7 @@ func runBackup(ctx context.Context, opts BackupOptions, gopts global.Options, te
+ 		ParentSnapshot:  parentSnapshot,
+ 		ProgramVersion:  "restic " + global.Version,
+ 		SkipIfUnchanged: opts.SkipIfUnchanged,
++		StripPrefix:     opts.StripPrefix,
+ 	}
+ 
+ 	if !gopts.JSON {
+diff --git a/doc/040_backup.rst b/doc/040_backup.rst
+index 1f664881a0399342476d8a2f7f2eedc7de7a6be3..e94a95539142aea48bdd446b61aa471ff2cdfb02 100644
+--- a/doc/040_backup.rst
++++ b/doc/040_backup.rst
+@@ -598,6 +598,28 @@ You can combine all three options with each other and with the normal file argum
+     $ restic backup --files-from /tmp/files_to_backup /tmp/some_additional_file
+     $ restic backup --files-from /tmp/glob-pattern --files-from-raw /tmp/generated-list /tmp/some_additional_file
+ 
++Backing up a mounted filesystem snapshot
++****************************************
++
++To get a consistent backup of a running system, you can take a filesystem
++snapshot (for example with LVM, ZFS or btrfs), mount it, and back up the mount
++point. Normally the files are then stored below the mount point, for example as
++``/mnt/backup-snapshot/home/user/file``. With ``--strip-prefix`` restic stores
++them as if the mount point were ``/``:
++
++.. code-block:: console
++
++    $ restic -r /srv/restic-repo backup --strip-prefix /mnt/backup-snapshot /mnt/backup-snapshot
++
++The snapshot then contains ``/home/user/file``, and its paths are recorded as
++``/``. Because the mount point is not part of the recorded paths, the next
++backup finds its parent even if the filesystem snapshot is mounted somewhere
++else. Every backup target must be inside the directory given to
++``--strip-prefix``; a target below it, such as ``/mnt/backup-snapshot/home``, is
++stored and recorded as ``/home``. Exclude patterns still match the paths as they
++are on the disk. The option is not available on Windows or together with
++``--stdin``.
++
+ Comparing snapshots
+ *******************
+ 
+diff --git a/internal/archiver/archiver.go b/internal/archiver/archiver.go
+index 1aec7078544303218d8bf3f584656e4eac0ae0a0..46a94055273a93d5d698c4d4b7118e1ce45009c1 100644
+--- a/internal/archiver/archiver.go
++++ b/internal/archiver/archiver.go
+@@ -791,7 +791,7 @@ func (arch *Archiver) dirPathToNode(snPath, target string) (node *data.Node, err
+ //
+ // Paths returned with Explicit true are those the user listed literally; paths
+ // inserted from directory expansion have Explicit false.
+-func resolveRelativeTargets(filesys fs.FS, targets []string) ([]backupTarget, error) {
++func resolveRelativeTargets(filesys fs.FS, targets []string, strip string) ([]backupTarget, error) {
+ 	debug.Log("targets before resolving: %v", targets)
+ 	result := make([]backupTarget, 0, len(targets))
+ 	for _, target := range targets {
+@@ -801,7 +801,15 @@ func resolveRelativeTargets(filesys fs.FS, targets []string) ([]backupTarget, er
+ 		} else {
+ 			target = filesys.Clean(target)
+ 		}
+-		pc, _ := pathComponents(filesys, target, false)
++		place := target
++		if strip != "" {
++			// with --strip-prefix, the prefix itself has no path components: it becomes "/"
++			var err error
++			if place, err = StripPathPrefix(filesys, strip, target); err != nil {
++				return nil, err
++			}
++		}
++		pc, _ := pathComponents(filesys, place, false)
+ 		if len(pc) > 0 {
+ 			result = append(result, backupTarget{Path: target, Explicit: true})
+ 			continue
+@@ -837,6 +845,10 @@ type SnapshotOptions struct {
+ 	ProgramVersion string
+ 	// SkipIfUnchanged omits the snapshot creation if it is identical to the parent snapshot.
+ 	SkipIfUnchanged bool
++	// StripPrefix, when set, is an absolute directory that is stored as "/" in the
++	// snapshot: every target must be inside it, and the snapshot's paths are
++	// recorded without it (see StripPathPrefix).
++	StripPrefix string
+ }
+ 
+ // loadParentTree loads a tree referenced by snapshot id. If id is null, nil is returned.
+@@ -885,12 +897,24 @@ func (arch *Archiver) Snapshot(ctx context.Context, targets []string, opts Snaps
+ 		BackupStart: opts.BackupStart,
+ 	}
+ 
+-	cleanTargets, err := resolveRelativeTargets(arch.FS, targets)
++	snapshotPaths := targets
++	if opts.StripPrefix != "" {
++		snapshotPaths = make([]string, 0, len(targets))
++		for _, target := range targets {
++			p, err := StripPathPrefix(arch.FS, opts.StripPrefix, target)
++			if err != nil {
++				return nil, restic.ID{}, nil, err
++			}
++			snapshotPaths = append(snapshotPaths, p)
++		}
++	}
++
++	cleanTargets, err := resolveRelativeTargets(arch.FS, targets, opts.StripPrefix)
+ 	if err != nil {
+ 		return nil, restic.ID{}, nil, err
+ 	}
+ 
+-	atree, err := newTree(arch.FS, cleanTargets)
++	atree, err := newTree(arch.FS, cleanTargets, opts.StripPrefix)
+ 	if err != nil {
+ 		return nil, restic.ID{}, nil, err
+ 	}
+@@ -951,7 +975,7 @@ func (arch *Archiver) Snapshot(ctx context.Context, targets []string, opts Snaps
+ 		}
+ 	}
+ 
+-	sn, err := data.NewSnapshot(targets, opts.Tags, opts.Hostname, opts.Time)
++	sn, err := data.NewSnapshot(snapshotPaths, opts.Tags, opts.Hostname, opts.Time)
+ 	if err != nil {
+ 		return nil, restic.ID{}, nil, err
+ 	}
+diff --git a/internal/archiver/archiver_test.go b/internal/archiver/archiver_test.go
+index 99aafea3d7ad76f218633594bd1e9769dc41797f..32ed266a14ca01c7a5ca942980325237cc66c427 100644
+--- a/internal/archiver/archiver_test.go
++++ b/internal/archiver/archiver_test.go
+@@ -1180,11 +1180,11 @@ func TestArchiverSaveTree(t *testing.T) {
+ 				wg, ctx := errgroup.WithContext(ctx)
+ 				arch.runWorkers(ctx, wg, uploader)
+ 
+-				bt, err := resolveRelativeTargets(testFS, test.targets)
++				bt, err := resolveRelativeTargets(testFS, test.targets, "")
+ 				if err != nil {
+ 					t.Fatal(err)
+ 				}
+-				atree, err := newTree(testFS, bt)
++				atree, err := newTree(testFS, bt, "")
+ 				if err != nil {
+ 					t.Fatal(err)
+ 				}
+@@ -1560,7 +1560,7 @@ func TestResolveRelativeTargetsSpecial(t *testing.T) {
+ 				t.Skip("skip test on unix")
+ 			}
+ 
+-			targets, err := resolveRelativeTargets(fs.NewLocal(), test.targets)
++			targets, err := resolveRelativeTargets(fs.NewLocal(), test.targets, "")
+ 			rtest.OK(t, err)
+ 			paths := make([]string, len(targets))
+ 			for i, tgt := range targets {
+diff --git a/internal/archiver/scanner.go b/internal/archiver/scanner.go
+index bcfda3c63cc71f3fb3e1111ad15667045b4118ad..a5e2ae6709f25dbecca04136ef366595609cf387 100644
+--- a/internal/archiver/scanner.go
++++ b/internal/archiver/scanner.go
+@@ -73,7 +73,7 @@ func (s *Scanner) scanTree(ctx context.Context, stats ScanStats, tree tree) (Sca
+ func (s *Scanner) Scan(ctx context.Context, targets []string) error {
+ 	debug.Log("start scan for %v", targets)
+ 
+-	cleanTargets, err := resolveRelativeTargets(s.FS, targets)
++	cleanTargets, err := resolveRelativeTargets(s.FS, targets, "")
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -81,7 +81,7 @@ func (s *Scanner) Scan(ctx context.Context, targets []string) error {
+ 	debug.Log("clean targets %v", cleanTargets)
+ 
+ 	// we're using the same tree representation as the archiver does
+-	tree, err := newTree(s.FS, cleanTargets)
++	tree, err := newTree(s.FS, cleanTargets, "")
+ 	if err != nil {
+ 		return err
+ 	}
+diff --git a/internal/archiver/tree.go b/internal/archiver/tree.go
+index 9e760752bf8670a24d0a469b1414b35069a1ee7d..7869c9fb2e1a3e0fe77deadc8e25c92d52f14f16 100644
+--- a/internal/archiver/tree.go
++++ b/internal/archiver/tree.go
+@@ -3,6 +3,7 @@ package archiver
+ import (
+ 	"fmt"
+ 	"sort"
++	"strings"
+ 
+ 	"github.com/restic/restic/internal/debug"
+ 	"github.com/restic/restic/internal/errors"
+@@ -95,9 +96,37 @@ func rootDirectory(fs fs.FS, target string) string {
+ 	return rel
+ }
+ 
++// StripPathPrefix returns where path is stored in a snapshot when prefix is
++// stripped (backup --strip-prefix): prefix itself becomes the root "/" and
++// prefix/a/b becomes /a/b. It fails for a path that is not inside prefix.
++func StripPathPrefix(fs fs.FS, prefix, path string) (string, error) {
++	prefix, path = fs.Clean(prefix), fs.Clean(path)
++	if !fs.IsAbs(prefix) {
++		return "", errors.Errorf("--strip-prefix %q is not an absolute path", prefix)
++	}
++	if path == prefix {
++		return fs.Separator(), nil
++	}
++	dir := prefix
++	if !strings.HasSuffix(dir, fs.Separator()) {
++		dir += fs.Separator()
++	}
++	if !strings.HasPrefix(path, dir) {
++		return "", errors.Errorf("%q is not inside --strip-prefix %q", path, prefix)
++	}
++	return fs.Separator() + path[len(dir):], nil
++}
++
+ // Add adds a new file or directory to the tree. explicit marks a path the user
+ // named as a backup target (see BackupTarget.Explicit).
+ func (t *tree) Add(fs fs.FS, path string, explicit bool) error {
++	return t.addStripped(fs, path, "", explicit)
++}
++
++// addStripped is Add with a prefix that is stripped from path to find its place
++// in the tree (see StripPathPrefix). The files are still read from path, and
++// the metadata of the directories above it from below the prefix.
++func (t *tree) addStripped(fs fs.FS, path, strip string, explicit bool) error {
+ 	if path == "" {
+ 		panic("invalid path (empty string)")
+ 	}
+@@ -106,13 +135,25 @@ func (t *tree) Add(fs fs.FS, path string, explicit bool) error {
+ 		t.Nodes = make(map[string]tree)
+ 	}
+ 
+-	pc, virtualPrefix := pathComponents(fs, path, false)
++	place := path
++	if strip != "" {
++		var err error
++		if place, err = StripPathPrefix(fs, strip, path); err != nil {
++			return err
++		}
++	}
++
++	pc, virtualPrefix := pathComponents(fs, place, false)
+ 	if len(pc) == 0 {
+ 		return errors.New("invalid path (no path components)")
+ 	}
+ 
+ 	name := pc[0]
+ 	root := rootDirectory(fs, path)
++	if strip != "" {
++		// the directory the snapshot's "/" is read from
++		root, virtualPrefix = fs.Clean(strip), false
++	}
+ 	tree := tree{Root: root}
+ 
+ 	origName := name
+@@ -282,8 +323,9 @@ type backupTarget struct {
+ 	Explicit bool
+ }
+ 
+-// newTree creates a Tree from the target files/directories.
+-func newTree(fs fs.FS, targets []backupTarget) (*tree, error) {
++// newTree creates a Tree from the target files/directories. A non-empty strip
++// is removed from the front of every target (see StripPathPrefix).
++func newTree(fs fs.FS, targets []backupTarget, strip string) (*tree, error) {
+ 	debug.Log("targets: %v", targets)
+ 	tree := &tree{}
+ 	seen := make(map[string]struct{})
+@@ -296,7 +338,7 @@ func newTree(fs fs.FS, targets []backupTarget) (*tree, error) {
+ 		}
+ 		seen[target] = struct{}{}
+ 
+-		err := tree.Add(fs, target, tgt.Explicit)
++		err := tree.addStripped(fs, target, strip, tgt.Explicit)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+diff --git a/internal/archiver/tree_test.go b/internal/archiver/tree_test.go
+index f2c948f3784a2044c87e220d9b9f2676da3d1a2f..92ebd1b81ae32a478b6cd3db9c914033e961b39e 100644
+--- a/internal/archiver/tree_test.go
++++ b/internal/archiver/tree_test.go
+@@ -455,7 +455,7 @@ func TestTree(t *testing.T) {
+ 			back := rtest.Chdir(t, tempdir)
+ 			defer back()
+ 
+-			tree, err := newTree(fs.NewLocal(), testBackupTargets(test.targets))
++			tree, err := newTree(fs.NewLocal(), testBackupTargets(test.targets), "")
+ 			if test.mustError {
+ 				if err == nil {
+ 					t.Fatal("expected error, got nil")
+@@ -474,3 +474,79 @@ func TestTree(t *testing.T) {
+ 		})
+ 	}
+ }
++
++func TestStripPathPrefix(t *testing.T) {
++	if runtime.GOOS == "windows" {
++		t.Skip("--strip-prefix is not supported on Windows")
++	}
++	for _, test := range []struct {
++		prefix, path, want string
++		mustError          bool
++	}{
++		{prefix: "/mnt/snap", path: "/mnt/snap", want: "/"},
++		{prefix: "/mnt/snap", path: "/mnt/snap/home/me", want: "/home/me"},
++		{prefix: "/mnt/snap/", path: "/mnt/snap/home/", want: "/home"},
++		{prefix: "/", path: "/home", want: "/home"},
++		{prefix: "/mnt/snap", path: "/mnt/snapshot/home", mustError: true},
++		{prefix: "/mnt/snap", path: "/home", mustError: true},
++		{prefix: "mnt/snap", path: "mnt/snap/home", mustError: true},
++	} {
++		got, err := StripPathPrefix(fs.NewLocal(), test.prefix, test.path)
++		if test.mustError {
++			if err == nil {
++				t.Errorf("StripPathPrefix(%q, %q) = %q, want an error", test.prefix, test.path, got)
++			}
++			continue
++		}
++		if err != nil || got != test.want {
++			t.Errorf("StripPathPrefix(%q, %q) = %q, %v, want %q", test.prefix, test.path, got, err, test.want)
++		}
++	}
++}
++
++func TestTreeStripPrefix(t *testing.T) {
++	if runtime.GOOS == "windows" {
++		t.Skip("--strip-prefix is not supported on Windows")
++	}
++	tempdir := rtest.TempDir(t)
++	TestCreateFiles(t, tempdir, TestDir{
++		"snap": TestDir{
++			"home": TestDir{"me": TestDir{"a.txt": TestFile{Content: "a"}}},
++			"etc":  TestDir{"hostname": TestFile{Content: "box"}},
++		},
++	})
++	snap := filepath.Join(tempdir, "snap")
++	lfs := fs.NewLocal()
++
++	targets, err := resolveRelativeTargets(lfs, []string{snap}, snap)
++	rtest.OK(t, err)
++	got, err := newTree(lfs, targets, snap)
++	rtest.OK(t, err)
++	want := &tree{Nodes: map[string]tree{
++		"etc":  {Root: snap, Path: filepath.Join(snap, "etc")},
++		"home": {Root: snap, Path: filepath.Join(snap, "home")},
++	}}
++	if diff := cmp.Diff(want, got); diff != "" {
++		t.Errorf("tree for the whole prefix differs (-want +got):\n%s", diff)
++	}
++
++	// a target below the prefix gets the prefix's directories as intermediate nodes
++	me := filepath.Join(snap, "home", "me")
++	targets, err = resolveRelativeTargets(lfs, []string{me}, snap)
++	rtest.OK(t, err)
++	got, err = newTree(lfs, targets, snap)
++	rtest.OK(t, err)
++	want = &tree{Nodes: map[string]tree{
++		"home": {Root: snap, FileInfoPath: filepath.Join(snap, "home"), Nodes: map[string]tree{
++			"me": {Path: me, Explicit: true},
++		}},
++	}}
++	if diff := cmp.Diff(want, got); diff != "" {
++		t.Errorf("tree for a target below the prefix differs (-want +got):\n%s", diff)
++	}
++
++	_, err = resolveRelativeTargets(lfs, []string{filepath.Join(tempdir, "other")}, snap)
++	if err == nil {
++		t.Error("a target outside the prefix must be refused")
++	}
++}

@@ -1,0 +1,16 @@
+{
+  "note": "Selected by the author for this page. A selection is not an approval: publishing needs the person's own approval of the exact plan, in their own terminal.",
+  "approved": [
+    {
+      "file": "evidence/strip-prefix.png",
+      "alt": "A terminal: restic backup with --strip-prefix stores /tmp/backup-snapshot as /, so restic ls shows /etc/hostname and /home/amy/notes.txt; after the folder moves to /tmp/snapshot-tuesday the next backu",
+      "approved": true,
+      "size": 180896,
+      "sha256": "341f243ef2c1d9b7ab9851bcf22c62719b8de8afbe8865453a141e117913aff7",
+      "record": {
+        "content": "87f0b924ec698055be46234264242c022ef145588fef98f1ea93333b6e706654",
+        "date": "2026-12-18"
+      }
+    }
+  ]
+}

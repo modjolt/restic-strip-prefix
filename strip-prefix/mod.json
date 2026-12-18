@@ -1,0 +1,101 @@
+{
+  "apexMod": 2,
+  "minEngine": "0.1.0",
+  "madeWith": "0.4.0-rc.6",
+  "id": "strip-prefix",
+  "title": "restic backup --strip-prefix DIR: files under DIR are stored in the snapshot…",
+  "app": "restic/restic",
+  "upstream": "https://github.com/restic/restic",
+  "base": {
+    "ref": "v0.20.0",
+    "sha": "9c88ff768f10c192dc6a87619a65a16374080e33"
+  },
+  "requires": [],
+  "checks": [
+    {
+      "name": "strip-prefix",
+      "run": "python3 \"$MODJOLT_CHECKS/strip.py\" strip"
+    },
+    {
+      "name": "stock-unchanged",
+      "run": "python3 \"$MODJOLT_CHECKS/strip.py\" stock"
+    }
+  ],
+  "files": [
+    "changelog/unreleased/issue-2092",
+    "cmd/restic/cmd_backup.go",
+    "doc/040_backup.rst",
+    "internal/archiver/archiver.go",
+    "internal/archiver/archiver_test.go",
+    "internal/archiver/scanner.go",
+    "internal/archiver/tree.go",
+    "internal/archiver/tree_test.go"
+  ],
+  "guards": [
+    "stock-unchanged"
+  ],
+  "evidence": {
+    "state": "verified",
+    "proven": [
+      "strip-prefix"
+    ],
+    "guards": [
+      "stock-unchanged"
+    ],
+    "on": {
+      "version": "v0.20.0",
+      "commit": "9c88ff768f10c192dc6a87619a65a16374080e33",
+      "os": "darwin-arm64",
+      "osVersion": "27.3",
+      "date": "2026-12-18"
+    },
+    "record": {
+      "status": "verified",
+      "state": "verified",
+      "ref": "v0.20.0",
+      "commit": "9c88ff768f10c192dc6a87619a65a16374080e33",
+      "content": "87f0b924ec698055be46234264242c022ef145588fef98f1ea93333b6e706654",
+      "refKind": "tag",
+      "env": {
+        "os": "darwin",
+        "arch": "arm64",
+        "where": "host",
+        "osVersion": "27.3"
+      },
+      "checks": [
+        {
+          "name": "strip-prefix",
+          "role": "proof",
+          "result": "pass"
+        },
+        {
+          "name": "stock-unchanged",
+          "role": "guard",
+          "result": "pass"
+        }
+      ],
+      "date": "2026-12-18",
+      "exact": true
+    }
+  },
+  "setup": {
+    "install": "go mod download",
+    "test": "go test ./...",
+    "build": "go build -o \"$MODJOLT_BUILD/restic\" ./cmd/restic",
+    "hints": [
+      "checks should run the built program from \"$MODJOLT_BUILD/<name>\" instead of building it themselves"
+    ],
+    "run": "{copy}/.apex/build/restic"
+  },
+  "hash": "87f0b924ec698055be46234264242c022ef145588fef98f1ea93333b6e706654",
+  "listing": {
+    "description": "restic backup --strip-prefix DIR: files under DIR are stored in the snapshot…, for restic/restic v0.20.0. Community mod. Not reviewed by ModJolt. Runs on macOS. Linux not recorded.",
+    "topics": [
+      "vibe-modding",
+      "modjolt-mod",
+      "restic-mod",
+      "restic",
+      "go"
+    ]
+  }
+}

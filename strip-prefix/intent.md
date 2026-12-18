@@ -1,0 +1,1 @@
+restic backup --strip-prefix DIR: files under DIR are stored in the snapshot as if DIR were /, and the snapshot's paths record the stripped paths, so backups of an LVM/ZFS/btrfs snapshot mounted anywhere look like the live system and find their parent
