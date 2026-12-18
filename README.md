@@ -3,7 +3,7 @@
 <!-- modjolt:generated start -->
 <img src="images/modjolt-mark.png" alt="ModJolt" width="160">
 
-**Official ModJolt mod.** Not endorsed by restic's maintainers.
+**Official [ModJolt](https://github.com/modjolt/modjolt) mod.** ModJolt: you describe the feature you want in an app, Claude Code builds it, and ModJolt keeps it working when the app updates. Not endorsed by restic's maintainers.
 
 ![A terminal: restic backup with --strip-prefix stores /tmp/backup-snapshot as /, so restic ls shows /etc/hostname and /home/amy/notes.txt; after the folder moves to /tmp/snapshot-tuesday the next backup uses the first as parent with 3 files unmodified, and both snapshots list / as their path](images/strip-prefix.png)
 
